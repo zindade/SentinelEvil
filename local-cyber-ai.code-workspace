@@ -1,0 +1,12 @@
+{
+	"folders": [
+		{
+			"path": "../../../local-cyber-ai"
+		},
+		{
+			"name": "Sentinel32",
+			"path": "."
+		}
+	],
+	"settings": {}
+}
