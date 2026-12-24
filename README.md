@@ -11,11 +11,15 @@ This is a learning project focused on defensive cybersecurity, networking, IoT, 
 - Wi-Fi access point named `ESP32-Lab`.
 - Web dashboard at `http://192.168.4.1`, served on port 80.
 - User-triggered Wi-Fi scans showing SSID, BSSID, RSSI, channel, and trusted/unknown status.
+- Mobile-friendly Wi-Fi and BLE pages with touch-sized scan buttons, signal bars, and stacked result cards.
 - Trusted network configuration through the dashboard.
 - Trusted SSID and BSSID persisted in the ESP32's NVS storage.
 - Detection when a trusted SSID is advertised by a different BSSID.
 - Risk score from 0 to 100.
 - User-triggered BLE scans showing address, RSSI, and ESP32 uptime when the device was observed.
+- A local Mini SIEM dashboard with connected-device count, security status, alert count, and uptime.
+- Security event logs stored in RAM and LittleFS, with JSON and CSV export.
+- No separate web login; access is controlled by the ESP32 access point password.
 
 ## Architecture
 
@@ -42,6 +46,8 @@ Sentinel32/
 ├── include/
 │   ├── ble_scanner.h
 │   ├── config.h
+│   ├── device_manager.h
+│   ├── log_manager.h
 │   ├── security_engine.h
 │   ├── secrets.example.h
 │   ├── secrets.h              # local and ignored by Git
@@ -50,6 +56,8 @@ Sentinel32/
 │   └── wifi_manager.h
 ├── src/
 │   ├── ble_scanner.cpp
+│   ├── device_manager.cpp
+│   ├── log_manager.cpp
 │   ├── main.cpp
 │   ├── security_engine.cpp
 │   ├── storage.cpp
@@ -64,9 +72,11 @@ Sentinel32/
 | `src/main.cpp` | Initializes Serial and the modules, then handles HTTP clients in the main loop. |
 | `src/wifi_manager.cpp` | Configures the access point and collects Wi-Fi scan results. |
 | `src/ble_scanner.cpp` | Initializes NimBLE and collects BLE scan results. |
+| `src/device_manager.cpp` | Counts stations connected to the ESP32 access point. |
+| `src/log_manager.cpp` | Maintains a circular event buffer and persists events to LittleFS. |
 | `src/security_engine.cpp` | Compares trusted SSID/BSSID values, determines status, and calculates risk. |
 | `src/storage.cpp` | Loads, saves, and clears the trusted configuration in NVS. |
-| `src/web_server.cpp` | Registers routes, handles requests, and generates the dashboard HTML. |
+| `src/web_server.cpp` | Registers scanner and Mini SIEM routes, handles requests, and renders the responsive HTML interface. |
 | `include/config.h` | Defines non-sensitive constants such as the access point SSID, port, and thresholds. |
 | `include/secrets.h` | Contains the local access point password. Do not commit this file. |
 
@@ -82,9 +92,19 @@ http://192.168.4.1
 
 The access point is local and does not provide Internet access. Its password is read from `include/secrets.h`.
 
+The scanner pages are designed for phone screens. They use large scan buttons, a single-column card layout, signal-strength bars, and clear empty states. On wider screens, the result cards use two columns.
+
+### Mini SIEM
+
+Open the SIEM at `http://192.168.4.1/siem`. It does not have a separate web login. The access point password is the only access gate, so anyone connected to `ESP32-Lab` can use the dashboard, inspect logs, start scans, and change the trusted Wi-Fi baseline.
+
+The dashboard reports the number of devices connected to the access point, Wi-Fi security status, risk score, alert count, and ESP32 uptime. The **Devices** page shows a count only; it does not identify individual stations. The **Sessions** page explains that web sessions are disabled along with web authentication.
+
+The **Settings** page stores the trusted SSID and BSSID in NVS. A mismatch between the trusted SSID and an observed BSSID creates a `WIFI_BSSID_MISMATCH` event. System startup, scans, configuration changes, and security findings are also logged with uptime, event, username/source, and severity. Logs are held in a 48-entry RAM buffer and appended to `/security.csv` in LittleFS. The file is capped at about 16 KB; when it grows past the limit, the persisted history is restarted. Export logs from the SIEM **Logs** page or use `/siem/logs?format=json` and `/siem/logs?format=csv`.
+
 ### Wi-Fi Scanning and Trusted Network
 
-Wi-Fi scans are started manually from the dashboard. To configure the baseline, enter an SSID and BSSID, then select **Save Network**. The values are saved to NVS and persist across ESP32 restarts. The dashboard currently displays the saved values in its input fields.
+Wi-Fi scans are started manually from the `/wifi` page. To configure the baseline, open `/siem/settings`, enter an SSID and BSSID, then select **Save Network**. The values are saved to NVS and persist across ESP32 restarts.
 
 The engine compares each observed SSID with the configured SSID. If they match, it compares BSSIDs without regard to letter case:
 
@@ -115,12 +135,18 @@ The **Scan BLE** action performs an active five-second scan. The dashboard shows
 
 | Route | Method | Action |
 |---|---|---|
-| `/` | GET | Displays the dashboard and available results. |
-| `/save` | POST | Saves the trusted network's `ssid` and `bssid` fields. |
-| `/scanwifi` | GET | Runs a Wi-Fi scan and redirects to `/`. |
-| `/scanble` | GET | Runs a BLE scan and redirects to `/`. |
+| `/` | GET | Mobile-friendly home page with links to scanners and SIEM. |
+| `/wifi` | GET | Public Wi-Fi scanner and results. |
+| `/ble` | GET | Public BLE scanner and results. |
+| `/scanwifi` | POST | Runs a Wi-Fi scan and redirects to `/wifi`. |
+| `/scanble` | POST | Runs a BLE scan and redirects to `/ble`. |
+| `/siem` | GET | Mini SIEM dashboard. |
+| `/siem/logs` | GET | Displays logs; accepts `format=json` or `format=csv` for export. |
+| `/siem/devices` | GET | Shows the connected station count. |
+| `/siem/sessions` | GET | Explains that web sessions are disabled. |
+| `/siem/settings` | GET, POST | Displays and saves trusted SSID/BSSID settings. |
 
-Scans do not run periodically; they only run when the corresponding route is requested.
+Scans do not run periodically; they only run when a scanner page's button is pressed. Scanner and SIEM routes do not require a separate web password, so keep the access point password private and do not expose the device to an untrusted network.
 
 ## Setup and Usage
 
@@ -159,8 +185,8 @@ After uploading the firmware:
 
 1. Connect your phone or computer to `ESP32-Lab`.
 2. Open `http://192.168.4.1` in a browser.
-3. Configure the trusted SSID and BSSID.
-4. Use **Scan Wi-Fi** or **Scan BLE** to collect results.
+3. Open `/wifi` or `/ble` and use the scan buttons to collect results.
+4. Open `/siem/settings` to configure the trusted SSID and BSSID.
 
 After flashing, the ESP32 can run from a USB power supply or a compatible power source without being connected to the development computer.
 
@@ -212,7 +238,7 @@ The port name varies by board and operating system.
 ## Possible Improvements
 
 - Configurable periodic scans.
-- Persistent event history.
+- Longer-term log retention and configurable log rotation.
 - Additional risk rules and per-event explanations.
 - Support for multiple BSSIDs for mesh networks and multiple access points.
 - Display Wi-Fi security/encryption information in the dashboard.

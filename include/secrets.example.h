@@ -1,3 +1,3 @@
 #pragma once
 
-const char* AP_PASSWORD = "CHANGE_ME";
+static constexpr char AP_PASSWORD[] = "CHANGE_ME";
